@@ -44,7 +44,9 @@ var lb_http: HTTPRequest
 var cutscene_layer: Control
 var video_player: VideoStreamPlayer
 var anim_bg: ColorRect
-var rift_bar: ColorRect
+var fire_rift_bar: ColorRect
+var ice_rift_bar: ColorRect
+var center_spark_flash: ColorRect
 var cut_title: Label
 var cut_sub: Label
 var is_cutscene_playing: bool = false
@@ -449,7 +451,6 @@ func _build_hud() -> void:
 	hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(hud_root)
 
-	# 1. סרגל עליון
 	top_bar = PanelContainer.new()
 	top_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	top_bar.custom_minimum_size = Vector2(0, 56)
@@ -476,11 +477,10 @@ func _build_hud() -> void:
 	hbox.add_child(stages_btn)
 
 	var spark_btn := Button.new()
-	spark_btn.text = "🐕 דבר עם ספארק"
+	spark_btn.text = "🐕 שאל את ספארק"
 	spark_btn.pressed.connect(func(): emit_signal("hint_requested"))
 	hbox.add_child(spark_btn)
 
-	# כפתורי סיבוב ואיפוס מצלמה בכל רגע נתון
 	var rot_left_btn := Button.new()
 	rot_left_btn.text = "↺ סובב שמאל"
 	rot_left_btn.button_down.connect(func(): _hud_cam_rot_dir = 1.0)
@@ -525,7 +525,6 @@ func _build_hud() -> void:
 	polarity_btn.pressed.connect(func(): PolarityState.toggle_polarity())
 	hbox.add_child(polarity_btn)
 
-	# 2. פאנל צד ימין קומפקטי ומסודר: יומן רמזים + תיק חפצים
 	var side_vbox := VBoxContainer.new()
 	side_vbox.anchor_left = 1.0
 	side_vbox.anchor_right = 1.0
@@ -537,7 +536,6 @@ func _build_hud() -> void:
 	side_vbox.add_theme_constant_override("separation", 8)
 	hud_root.add_child(side_vbox)
 
-	# פאנל רמזים
 	var clues_panel := PanelContainer.new()
 	clues_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var c_st := StyleBoxFlat.new()
@@ -564,7 +562,6 @@ func _build_hud() -> void:
 	clues_label.text = "[right][color=#94a3b8]חקור את החדר כדי לאסוף רמזים...[/color][/right]"
 	c_vbox.add_child(clues_label)
 
-	# פאנל תיק חפצים מסודר וברור!
 	var inv_panel := PanelContainer.new()
 	inv_panel.custom_minimum_size = Vector2(0, 125)
 	var i_st := StyleBoxFlat.new()
@@ -600,7 +597,6 @@ func _build_hud() -> void:
 	inv_box.add_theme_constant_override("separation", 6)
 	i_vbox.add_child(inv_box)
 
-	# 3. אזור תחתון: חלונית דיאלוג + סרגל פקודות הרפתקה (בחן / קח / השתמש ב / דבר עם)
 	var bottom_vbox := VBoxContainer.new()
 	bottom_vbox.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	bottom_vbox.offset_top = -155
@@ -635,7 +631,6 @@ func _build_hud() -> void:
 	dialogue_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	d_vbox.add_child(dialogue_text)
 
-	# פאנל סרגל הפקודות הקלאסי
 	var verb_panel := PanelContainer.new()
 	var v_st := StyleBoxFlat.new()
 	v_st.bg_color = Color(0.03, 0.05, 0.12, 0.90)
@@ -719,18 +714,40 @@ func _build_cutscene_overlay() -> void:
 
 	anim_bg = ColorRect.new()
 	anim_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	anim_bg.color = Color(0.01, 0.02, 0.05, 0.35)
+	anim_bg.color = Color(0.01, 0.02, 0.06, 0.42)
 	cutscene_layer.add_child(anim_bg)
 
-	rift_bar = ColorRect.new()
-	rift_bar.anchor_left = 0.5
-	rift_bar.anchor_right = 0.5
-	rift_bar.anchor_top = 0.0
-	rift_bar.anchor_bottom = 1.0
-	rift_bar.offset_left = -4
-	rift_bar.offset_right = 4
-	rift_bar.color = Color("#38bdf8")
-	cutscene_layer.add_child(rift_bar)
+	fire_rift_bar = ColorRect.new()
+	fire_rift_bar.anchor_left = 0.5
+	fire_rift_bar.anchor_right = 0.5
+	fire_rift_bar.anchor_top = 0.0
+	fire_rift_bar.anchor_bottom = 1.0
+	fire_rift_bar.offset_left = -10
+	fire_rift_bar.offset_right = 2
+	fire_rift_bar.color = Color("#ea580c")
+	cutscene_layer.add_child(fire_rift_bar)
+
+	ice_rift_bar = ColorRect.new()
+	ice_rift_bar.anchor_left = 0.5
+	ice_rift_bar.anchor_right = 0.5
+	ice_rift_bar.anchor_top = 0.0
+	ice_rift_bar.anchor_bottom = 1.0
+	ice_rift_bar.offset_left = -2
+	ice_rift_bar.offset_right = 10
+	ice_rift_bar.color = Color("#38bdf8")
+	cutscene_layer.add_child(ice_rift_bar)
+
+	center_spark_flash = ColorRect.new()
+	center_spark_flash.anchor_left = 0.5
+	center_spark_flash.anchor_right = 0.5
+	center_spark_flash.anchor_top = 0.5
+	center_spark_flash.anchor_bottom = 0.5
+	center_spark_flash.offset_left = -6
+	center_spark_flash.offset_right = 6
+	center_spark_flash.offset_top = -180
+	center_spark_flash.offset_bottom = 180
+	center_spark_flash.color = Color("#facc15")
+	cutscene_layer.add_child(center_spark_flash)
 
 	video_player = VideoStreamPlayer.new()
 	video_player.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -741,12 +758,12 @@ func _build_cutscene_overlay() -> void:
 
 	var bottom_banner := PanelContainer.new()
 	bottom_banner.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	bottom_banner.offset_top = -165
+	bottom_banner.offset_top = -170
 	bottom_banner.offset_left = 120
 	bottom_banner.offset_right = -120
 	bottom_banner.offset_bottom = -28
 	var b_st := StyleBoxFlat.new()
-	b_st.bg_color = Color(0.02, 0.04, 0.1, 0.86)
+	b_st.bg_color = Color(0.02, 0.04, 0.1, 0.88)
 	b_st.border_color = Color("#facc15")
 	b_st.set_border_width_all(2)
 	b_st.set_corner_radius_all(16)
@@ -785,24 +802,41 @@ func play_stage_cutscene(stage_num: int) -> void:
 	cut_title.text = str(info.get("title", "שלב " + str(stage_num)))
 
 	var vid_path: String = str(info.get("cutscene_video", ""))
+	if vid_path == "":
+		var auto_path := "res://assets/cutscenes/stage_%d.ogv" % stage_num
+		if ResourceLoader.exists(auto_path):
+			vid_path = auto_path
+
 	if vid_path != "" and ResourceLoader.exists(vid_path):
 		var stream := load(vid_path)
 		if stream:
+			fire_rift_bar.visible = false
+			ice_rift_bar.visible = false
+			center_spark_flash.visible = false
 			video_player.stream = stream
 			video_player.visible = true
 			video_player.play()
 			return
 
 	video_player.visible = false
+	fire_rift_bar.visible = true
+	ice_rift_bar.visible = true
+	center_spark_flash.visible = true
 	AudioEngine6.play_ice_shift()
+
+	fire_rift_bar.offset_left = -10
+	fire_rift_bar.offset_right = 2
+	ice_rift_bar.offset_left = -2
+	ice_rift_bar.offset_right = 10
+	center_spark_flash.modulate = Color(1.0, 1.0, 1.0, 0.95)
+
 	var tw := create_tween()
-	rift_bar.offset_left = -2
-	rift_bar.offset_right = 2
-	rift_bar.color = Color("#ea580c")
-	tw.tween_property(rift_bar, "offset_left", -220.0, 1.3).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
-	tw.parallel().tween_property(rift_bar, "offset_right", 220.0, 1.3).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
-	tw.parallel().tween_property(rift_bar, "color", Color(0.22, 0.74, 0.97, 0.14), 1.5)
-	tw.tween_interval(2.0)
+	tw.tween_property(fire_rift_bar, "offset_left", -260.0, 1.25).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(fire_rift_bar, "offset_right", -246.0, 1.25).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(ice_rift_bar, "offset_left", 246.0, 1.25).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(ice_rift_bar, "offset_right", 260.0, 1.25).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(center_spark_flash, "modulate:a", 0.0, 1.1)
+	tw.tween_interval(1.6)
 	tw.tween_callback(_end_cutscene)
 
 func _end_cutscene() -> void:

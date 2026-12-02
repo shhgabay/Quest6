@@ -16,11 +16,13 @@ var hero_glasses: Node3D
 var hero_braid: MeshInstance3D
 var walk_phase: float = 0.0
 
-# ספארק הכלב (Spark) - המלווה הנאמן של הגיבור!
+# ספארק הכלב (Spark) - המלווה הנאמן ומכוון החידות!
 var spark_root: Node3D
 var spark_tail: MeshInstance3D
 var spark_collar_mat: StandardMaterial3D
 var spark_bob_phase: float = 0.0
+var spark_guide_target: Vector3 = Vector3.ZERO
+var spark_has_guide_target: bool = false
 
 var camera_rig: Node3D
 var cam: Camera3D
@@ -318,7 +320,6 @@ func _setup_player() -> void:
 	camera_rig.position = Vector3(0, 1.4, 0)
 	player_body.add_child(camera_rig)
 
-	# מצלמה רחבה יותר שמגדילה משמעותית את שטח הראייה בחדר
 	cam = Camera3D.new()
 	cam.fov = 56.0
 	cam.position = Vector3(0, 9.6, 12.6)
@@ -327,7 +328,7 @@ func _setup_player() -> void:
 	camera_rig.add_child(cam)
 
 # ==============================================================================
-# ספארק הכלב (Spark) — תמיד מלווה את הגיבור בכל החדרים!
+# ספארק הכלב (Spark) — תמיד מלווה את הגיבור בכל החדרים ומכוון ליעד!
 # ==============================================================================
 func _setup_spark() -> void:
 	spark_root = Node3D.new()
@@ -412,6 +413,19 @@ func _setup_spark() -> void:
 	s_lbl.outline_size = 6
 	spark_root.add_child(s_lbl)
 
+func _point_spark_to_next_target() -> String:
+	for obj: Dictionary in interactables:
+		var node: Node3D = obj["node"]
+		if is_instance_valid(node) and node.visible:
+			var t_str: String = str(obj.get("title", ""))
+			if t_str.contains("שער") or t_str.contains("יציאה") or t_str.contains("חופש"):
+				continue
+			spark_guide_target = node.global_position
+			spark_has_guide_target = true
+			return t_str
+	spark_has_guide_target = false
+	return ""
+
 func _on_character_changed(char_id: String) -> void:
 	var c_data := PolarityState.get_selected_character()
 	if hero_suit_mat:
@@ -446,6 +460,7 @@ func _on_start_game_from_menu(stage_num: int) -> void:
 
 func _start_stage(stage_num: int) -> void:
 	has_click_target = false
+	spark_has_guide_target = false
 	PolarityState.reset_stage_state(stage_num)
 	_build_stage_room(stage_num)
 	_apply_polarity_visuals(false)
@@ -459,9 +474,13 @@ func _on_cutscene_finished(stage_num: int) -> void:
 	PolarityState.say("🐕 ספארק & הארכיטקט", "הב הב! " + str(info.get("mission", "חקור את החדר ומצא את הדרך החוצה.")))
 
 func _on_hint_requested() -> void:
+	var target_name := _point_spark_to_next_target()
+	AudioEngine6.play_keypad_beep(4)
+	var guide_note := ""
+	if target_name != "":
+		guide_note = " (ספארק פונה כעת לעבר: %s)" % target_name
 	if current_stage_hint != "":
-		AudioEngine6.play_keypad_beep(4)
-		PolarityState.say("🐕 ספארק מרחרח ומציע רמז", "הב הב! " + current_stage_hint)
+		PolarityState.say("🐕 ספארק מרחרח ומכוון" + guide_note, "הב הב! " + current_stage_hint)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if is_in_menu or hud.main_menu_layer.visible:
@@ -497,13 +516,11 @@ func _get_camera_turn_input() -> float:
 	if InputMap.has_action("cam_left") or InputMap.has_action("cam_right"):
 		turn += Input.get_axis("cam_right", "cam_left")
 
-	# סיבוב במקלדת בכל רגע: '[' שמאלה, ']' ימינה
 	if Input.is_key_pressed(KEY_BRACKETLEFT):
 		turn += 1.0
 	if Input.is_key_pressed(KEY_BRACKETRIGHT):
 		turn -= 1.0
 
-	# סיבוב בג'ויסטיק: סטיק ימני (או שמאלי אופקי), כפתורי כתף ו-D-Pad
 	var joy_rx := Input.get_joy_axis(0, JOY_AXIS_RIGHT_X)
 	if absf(joy_rx) > 0.15:
 		turn -= joy_rx
@@ -651,6 +668,11 @@ func _physics_process(delta: float) -> void:
 			spark_root.position.y = 0.45 + absf(sin(spark_bob_phase)) * 0.08
 		else:
 			spark_root.position.y = 0.45
+			if spark_has_guide_target:
+				var to_guide := spark_guide_target - spark_root.position
+				to_guide.y = 0
+				if to_guide.length() > 0.2:
+					spark_root.rotation.y = atan2(to_guide.x, to_guide.z)
 
 func _interact_with_nearest() -> void:
 	var best_obj: Dictionary = {}
