@@ -42,6 +42,7 @@ var is_in_menu: bool = true
 
 var interactables: Array[Dictionary] = []
 var polarity_nodes: Array[Dictionary] = []
+var mechanism_visuals: Dictionary = {}
 var current_stage_hint: String = ""
 
 func _ready() -> void:
@@ -67,6 +68,7 @@ func _ready() -> void:
 	PolarityState.polarity_changed.connect(_apply_polarity_visuals)
 	PolarityState.character_changed.connect(_on_character_changed)
 	_on_character_changed(PolarityState.selected_character_id)
+	AudioEngine6.set_music_active(false)
 
 func _on_hud_camera_rotate(direction: float) -> void:
 	cam_yaw += direction * 2.1 * get_process_delta_time()
@@ -327,9 +329,6 @@ func _setup_player() -> void:
 	cam.current = true
 	camera_rig.add_child(cam)
 
-# ==============================================================================
-# ספארק הכלב (Spark) — תמיד מלווה את הגיבור בכל החדרים ומכוון ליעד!
-# ==============================================================================
 func _setup_spark() -> void:
 	spark_root = Node3D.new()
 	spark_root.position = Vector3(1.5, 0.45, 8.0)
@@ -418,7 +417,7 @@ func _point_spark_to_next_target() -> String:
 		var node: Node3D = obj["node"]
 		if is_instance_valid(node) and node.visible:
 			var t_str: String = str(obj.get("title", ""))
-			if t_str.contains("שער") or t_str.contains("יציאה") or t_str.contains("חופש"):
+			if t_str.contains("שער") or t_str.contains("יציאה") or t_str.contains("חופש") or t_str.contains("✅"):
 				continue
 			spark_guide_target = node.global_position
 			spark_has_guide_target = true
@@ -456,6 +455,8 @@ func _on_start_game_from_menu(stage_num: int) -> void:
 	menu_backdrop.visible = false
 	player_body.visible = true
 	spark_root.visible = true
+	AudioEngine6.set_stage_music(stage_num, PolarityState.is_ice())
+	AudioEngine6.set_music_active(true)
 	_start_stage(stage_num)
 
 func _start_stage(stage_num: int) -> void:
@@ -464,12 +465,14 @@ func _start_stage(stage_num: int) -> void:
 	PolarityState.reset_stage_state(stage_num)
 	_build_stage_room(stage_num)
 	_apply_polarity_visuals(false)
+	AudioEngine6.set_stage_music(stage_num, false)
 	hud.play_stage_cutscene(stage_num)
 
 func _on_cutscene_finished(stage_num: int) -> void:
 	cam.fov = 56.0
 	cam.position = Vector3(0, 9.6, 12.6)
 	cam.rotation_degrees = Vector3(-37, 0, 0)
+	AudioEngine6.set_music_active(true)
 	var info: Dictionary = PolarityState.STAGES.get(stage_num, {})
 	PolarityState.say("🐕 ספארק & הארכיטקט", "הב הב! " + str(info.get("mission", "חקור את החדר ומצא את הדרך החוצה.")))
 
@@ -690,10 +693,42 @@ func _interact_with_nearest() -> void:
 	elif is_instance_valid(spark_root) and player_body.global_position.distance_to(spark_root.global_position) < 3.5:
 		_interact_with_spark()
 
+# ==============================================================================
+# חיווי ויזואלי למנגנונים שהופעלו + התמוססות/שקיעה חלקה של מחיצות
+# ==============================================================================
+func _mark_mechanism_active(mech_id: String, base_title: String) -> void:
+	var info: Dictionary = mechanism_visuals.get(mech_id, {})
+	if info.is_empty():
+		return
+	var mat: StandardMaterial3D = info.get("mat", null)
+	var ring: MeshInstance3D = info.get("ring", null)
+	var lbl: Label3D = info.get("lbl", null)
+	var mesh_inst: MeshInstance3D = info.get("mesh", null)
+
+	if mat:
+		mat.albedo_color = Color("#22c55e")
+		mat.emission = Color("#22c55e")
+		mat.emission_energy_multiplier = 2.0
+	if ring:
+		ring.visible = true
+		var r_mat := StandardMaterial3D.new()
+		r_mat.albedo_color = Color("#22c55e")
+		r_mat.emission_enabled = true
+		r_mat.emission = Color("#22c55e")
+		r_mat.emission_energy_multiplier = 2.2
+		ring.material_override = r_mat
+	if lbl and not lbl.text.begins_with("✅ "):
+		lbl.text = "✅ " + base_title
+	if mesh_inst:
+		var tw := create_tween()
+		tw.tween_property(mesh_inst, "scale", Vector3(1.22, 0.75, 1.22), 0.14).set_trans(Tween.TRANS_SINE)
+		tw.tween_property(mesh_inst, "scale", Vector3(1.0, 1.0, 1.0), 0.22).set_trans(Tween.TRANS_BOUNCE)
+
 func _apply_polarity_visuals(is_ice: bool) -> void:
 	var env := world_env.environment
 	fire_particles.emitting = not is_ice
 	ice_particles.emitting = is_ice
+	AudioEngine6.set_stage_music(PolarityState.current_stage, is_ice)
 
 	if is_ice:
 		env.background_color = Color("#04111f")
@@ -724,10 +759,40 @@ func _apply_polarity_visuals(is_ice: bool) -> void:
 		if not is_instance_valid(node):
 			continue
 		var should_show := (mode == "ICE_ONLY" and is_ice) or (mode == "FIRE_ONLY" and not is_ice)
-		node.visible = should_show
 		var col_shape: CollisionShape3D = entry.get("collision", null)
+		var mesh_inst: MeshInstance3D = entry.get("mesh", null)
+		var base_y: float = entry.get("base_y", node.position.y)
+
 		if col_shape:
 			col_shape.disabled = not should_show
+
+		if should_show:
+			node.visible = true
+			node.position.y = base_y - 1.4
+			if mesh_inst:
+				mesh_inst.scale = Vector3(1.0, 0.2, 1.0)
+			var tw_in := create_tween()
+			tw_in.tween_property(node, "position:y", base_y, 0.24).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+			if mesh_inst:
+				tw_in.parallel().tween_property(mesh_inst, "scale", Vector3.ONE, 0.24).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		else:
+			if node.visible:
+				var tw_out := create_tween()
+				tw_out.tween_property(node, "position:y", base_y - 1.5, 0.22).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+				if mesh_inst:
+					tw_out.parallel().tween_property(mesh_inst, "scale", Vector3(1.0, 0.12, 1.0), 0.22).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+				tw_out.tween_callback(func():
+					if is_instance_valid(node) and not should_show:
+						node.visible = false
+						node.position.y = base_y
+						if mesh_inst:
+							mesh_inst.scale = Vector3.ONE
+				)
+			else:
+				node.visible = false
+				node.position.y = base_y
+				if mesh_inst:
+					mesh_inst.scale = Vector3.ONE
 
 # ==============================================================================
 # בניית כל 10 חדרי אחוזת המראות (שלבים 1 עד 10 מלאים)
@@ -737,6 +802,7 @@ func _build_stage_room(stage_num: int) -> void:
 		room_root.queue_free()
 	interactables.clear()
 	polarity_nodes.clear()
+	mechanism_visuals.clear()
 
 	room_root = Node3D.new()
 	add_child(room_root)
@@ -795,7 +861,7 @@ func _build_stage_1() -> void:
 			PolarityState.say("כספת המבואה", "הכספת כבר פתוחה! מפתח המבואה נמצא בתיק החפצים שלך.")
 		else:
 			puzzles.open_numeric_lock("s1_vault", "🔐 כספת מבואת הלהבה והכפור", "הזן את קוד 4 הספרות שנמצא בין שתי המציאויות", "4826")
-	, "כספת פלדה כבדה עם לוח מקשים דיגיטלי בן 4 ספרות.")
+	, "כספת פלדה כבדה עם לוח מקשים דיגיטלי בן 4 ספרות.", "s1_vault")
 
 	_add_interactable(Vector3(0.0, 1.6, -10.8), Color("#22c55e"), "🚪 שער היציאה", "ALL", func():
 		if PolarityState.has_item("master_key_1"):
@@ -825,7 +891,7 @@ func _build_stage_2() -> void:
 		else:
 			var seq: Array[String] = ["FIRE", "ICE", "PRISM", "SUN"]
 			puzzles.open_color_sequence_lock("s2_symbols", "🔮 מנעול הארכיון התרמי", "בחר את 4 הסמלים לפי הסדר המפוצל", seq)
-	)
+	, "", "s2_symbols")
 	_add_interactable(Vector3(0.0, 1.6, -10.8), Color("#22c55e"), "🚪 יציאה מהספרייה", "ALL", func():
 		if PolarityState.stage_flags.get("s2_unlocked", false):
 			hud.show_stage_victory()
@@ -838,11 +904,13 @@ func _build_stage_3() -> void:
 	var valve_positions: Array[Vector3] = [Vector3(-7, 1.2, 2), Vector3(7, 1.2, 2), Vector3(-7, 1.2, -5)]
 	for idx in range(3):
 		var v_id := "valve_" + str(idx + 1)
-		_add_interactable(valve_positions[idx], Color("#0284c7"), "🧊 שסתום קפוא #" + str(idx + 1), "ALL", func():
+		var v_title := "🧊 שסתום קפוא #" + str(idx + 1)
+		_add_interactable(valve_positions[idx], Color("#0284c7"), v_title, "ALL", func():
 			if PolarityState.is_ice():
 				PolarityState.say("שסתום קפוא", "השסתום קפוא לגמרי! עבור לממד האש כדי להפשיר אותו.")
 			else:
 				PolarityState.stage_flags[v_id] = true
+				_mark_mechanism_active(v_id, v_title)
 				AudioEngine6.play_keypad_beep(idx + 1)
 				var count := 0
 				for k in ["valve_1", "valve_2", "valve_3"]:
@@ -850,7 +918,7 @@ func _build_stage_3() -> void:
 						count += 1
 				PolarityState.record_clue("שסתומי קיטור", "הופשרו %d מתוך 3 שסתומים" % count, "FIRE")
 				PolarityState.say("מערכת הקיטור", "הפשרת שסתום! (%d/3 הופשרו). כשהלחץ יגיע ל-3, השעון המרכזי יחשוף את הקוד." % count)
-		)
+		, "", v_id)
 
 	_add_interactable(Vector3(0, 1.4, -2), Color("#f59e0b"), "🕰️ שעון הלחץ המרכזי", "ALL", func():
 		var ready_count := 0
@@ -860,9 +928,10 @@ func _build_stage_3() -> void:
 		if ready_count < 3:
 			PolarityState.say("שעון הלחץ", "המחוגים תקועים! חסרים עוד %d שסתומים להפשרה." % (3 - ready_count))
 		else:
+			_mark_mechanism_active("s3_clock_hub", "🕰️ שעון הלחץ המרכזי")
 			PolarityState.record_clue("קוד השעון", "מחוגי השעון נעצרו על הספרות: 7 - 3 - 9 - 1", "FIRE")
 			PolarityState.say("שעון הלחץ", "הלחץ שוחרר! המחוגים מצביעים על הקוד: 7391.")
-	)
+	, "", "s3_clock_hub")
 
 	_add_interactable(Vector3(0, 1.5, -10.8), Color("#22c55e"), "🔐 שער מגדל השעונים", "ALL", func():
 		puzzles.open_numeric_lock("s3_clock", "🔐 מנעול מגדל השעונים", "הזן את קוד 4 הספרות של שעון הלחץ", "7391")
@@ -874,21 +943,25 @@ func _build_stage_4() -> void:
 	_create_box(Vector3(3.5, 1.5, -1.0), Vector3(14, 3, 0.5), Color("#38bdf8"), "ICE_ONLY", true)
 
 	_add_interactable(Vector3(-8, 1.2, 5.5), Color("#ca8a04"), "🪞 רסיס מראה א'", "ALL", func():
+		_mark_mechanism_active("m4_a", "🪞 רסיס מראה א'")
 		PolarityState.record_clue("רסיס א'", "מיקום 1 ברצף: ⚡ אנרגיה", "FIRE")
 		PolarityState.say("רסיס מראה א'", "השתקפות ראשונה: ⚡ אנרגיה.")
-	)
+	, "", "m4_a")
 	_add_interactable(Vector3(8, 1.2, 1.2), Color("#ea580c"), "🪞 רסיס מראה ב'", "FIRE_ONLY", func():
+		_mark_mechanism_active("m4_b", "🪞 רסיס מראה ב'")
 		PolarityState.record_clue("רסיס ב'", "מיקום 2 ברצף: 🔥 להבה", "FIRE")
 		PolarityState.say("רסיס מראה ב'", "השתקפות שנייה: 🔥 להבה.")
-	)
+	, "", "m4_b")
 	_add_interactable(Vector3(-8, 1.2, -3.5), Color("#0284c7"), "🪞 רסיס מראה ג'", "ICE_ONLY", func():
+		_mark_mechanism_active("m4_c", "🪞 רסיס מראה ג'")
 		PolarityState.record_clue("רסיס ג'", "מיקום 3 ברצף: ❄️ כפור", "ICE")
 		PolarityState.say("רסיס מראה ג'", "השתקפות שלישית: ❄️ כפור.")
-	)
+	, "", "m4_c")
 	_add_interactable(Vector3(8, 1.2, -6.5), Color("#9333ea"), "🪞 רסיס מראה ד'", "ALL", func():
+		_mark_mechanism_active("m4_d", "🪞 רסיס מראה ד'")
 		PolarityState.record_clue("רסיס ד'", "מיקום 4 ברצף: 💎 מנסרה", "ICE")
 		PolarityState.say("רסיס מראה ד'", "השתקפות רביעית: 💎 מנסרה.")
-	)
+	, "", "m4_d")
 	_add_interactable(Vector3(0, 1.5, -10.8), Color("#22c55e"), "🔮 מראת היציאה", "ALL", func():
 		var seq: Array[String] = ["SUN", "FIRE", "ICE", "PRISM"]
 		puzzles.open_color_sequence_lock("s4_mirrors", "🔮 מנעול גלריית המראות", "סדר את 4 השתקפויות המראה", seq)
@@ -897,13 +970,15 @@ func _build_stage_4() -> void:
 func _build_stage_5() -> void:
 	current_stage_hint = "בדוק את הטמפרטורה של המכלים בשני הממדים כדי להרכיב את הקוד 6159."
 	_add_interactable(Vector3(-6, 1.2, 2), Color("#ea580c"), "🧪 מכל אלפא", "FIRE_ONLY", func():
+		_mark_mechanism_active("s5_alpha", "🧪 מכל אלפא")
 		PolarityState.record_clue("מכל אלפא (חם)", "במצב רתיחה המכל מציג: 61", "FIRE")
 		PolarityState.say("מכל אלפא", "מד החום מראה: 61 מעלות קוטביות.")
-	)
+	, "", "s5_alpha")
 	_add_interactable(Vector3(6, 1.2, 2), Color("#38bdf8"), "🧪 מכל בטא", "ICE_ONLY", func():
+		_mark_mechanism_active("s5_beta", "🧪 מכל בטא")
 		PolarityState.record_clue("מכל בטא (קר)", "במצב קיפאון המכל מציג: 59", "ICE")
 		PolarityState.say("מכל בטא", "מד הקור מראה: 59 מעלות מתחת לאפס.")
-	)
+	, "", "s5_beta")
 	_add_interactable(Vector3(0, 1.5, -10.8), Color("#22c55e"), "🔐 מסוף המעבדה", "ALL", func():
 		puzzles.open_numeric_lock("s5_lab", "🔐 מסוף מעבדת מצבי הצבירה", "הזן את קוד התגובה (אלפא + בטא)", "6159")
 	)
@@ -914,13 +989,15 @@ func _build_stage_6() -> void:
 	_create_box(Vector3(5.5, 1.5, 1.0), Vector3(6.5, 3.2, 0.6), Color("#38bdf8"), "ICE_ONLY", true)
 
 	_add_interactable(Vector3(-6.5, 1.2, -3.5), Color("#f97316"), "🔥 כור היתוך הזכוכית", "ALL", func():
+		_mark_mechanism_active("s6_melt", "🔥 כור היתוך הזכוכית")
 		PolarityState.record_clue("כור ההיתוך", "מד הלחץ בכור ההיתוך מראה: 84", "FIRE")
 		PolarityState.say("כור ההיתוך", "הזכוכית הותכה בטמפרטורה של 840 מעלות — שתי הספרות הראשונות הן 84.")
-	)
+	, "", "s6_melt")
 	_add_interactable(Vector3(6.5, 1.2, -3.5), Color("#0ea5e9"), "❄️ תא הקירור המהיר", "ALL", func():
+		_mark_mechanism_active("s6_cool", "❄️ תא הקירור המהיר")
 		PolarityState.record_clue("תא הקירור", "מד הקירור מציג את הספרות: 19", "ICE")
 		PolarityState.say("תא הקירור", "הזכוכית התגבשה בשלמות! שתי הספרות האחרונות הן 19.")
-	)
+	, "", "s6_cool")
 	_add_interactable(Vector3(0.0, 1.5, -10.8), Color("#22c55e"), "🔐 כספת הכבשן", "ALL", func():
 		puzzles.open_numeric_lock("s6_kiln", "🔐 מנעול כבשן הזכוכית", "הזן את קוד החישול (כור + קירור)", "8419")
 	)
@@ -932,11 +1009,13 @@ func _build_stage_7() -> void:
 	var crystal_positions: Array[Vector3] = [Vector3(-7.5, 1.2, 4.5), Vector3(7.5, 1.2, 4.5), Vector3(0.0, 1.2, -4.5)]
 	for idx in range(3):
 		var c_id := "crystal_" + str(idx + 1)
-		_add_interactable(crystal_positions[idx], Color("#38bdf8"), "💎 גביש תהודה #" + str(idx + 1), "ALL", func():
+		var c_title := "💎 גביש תהודה #" + str(idx + 1)
+		_add_interactable(crystal_positions[idx], Color("#38bdf8"), c_title, "ALL", func():
 			if not PolarityState.is_ice():
 				PolarityState.say("גביש תהודה", "החום מעמעם את הגביש! עבור לממד הקרח (Q / RB) כדי להטעין אותו.")
 			else:
 				PolarityState.stage_flags[c_id] = true
+				_mark_mechanism_active(c_id, c_title)
 				AudioEngine6.play_keypad_beep(idx + 2)
 				var charged := 0
 				for k in ["crystal_1", "crystal_2", "crystal_3"]:
@@ -944,7 +1023,7 @@ func _build_stage_7() -> void:
 						charged += 1
 				PolarityState.record_clue("טעינת גבישים", "נטענו %d מתוך 3 גבישי כפור" % charged, "ICE")
 				PolarityState.say("גביש תהודה", "הגביש מנגן בתדר קוטבי! (%d/3 גבישים פעילים)." % charged)
-		)
+		, "", c_id)
 
 	_add_interactable(Vector3(0.0, 1.3, -1.8), Color("#a855f7"), "🔮 פודיום הבדולח", "ALL", func():
 		var charged := 0
@@ -954,9 +1033,10 @@ func _build_stage_7() -> void:
 		if charged < 3:
 			PolarityState.say("פודיום הבדולח", "הפודיום כבוי. עליך להטעין עוד %d גבישים בממד הקרח." % (3 - charged))
 		else:
+			_mark_mechanism_active("s7_podium", "🔮 פודיום הבדולח")
 			PolarityState.record_clue("הרמוניית הגבישים", "הרצף שהוקרן: 💎 מנסרה ➔ ❄️ כפור ➔ ⚡ אנרגיה ➔ 🔥 להבה", "ICE")
 			PolarityState.say("פודיום הבדולח", "קרן אור חושפת את הרצף המלא: 💎 מנסרה, ❄️ כפור, ⚡ אנרגיה, 🔥 להבה!")
-	)
+	, "", "s7_podium")
 
 	_add_interactable(Vector3(0.0, 1.6, -10.8), Color("#22c55e"), "🚪 שער אולם הגבישים", "ALL", func():
 		var seq: Array[String] = ["PRISM", "ICE", "SUN", "FIRE"]
@@ -970,21 +1050,25 @@ func _build_stage_8() -> void:
 	_create_box(Vector3(-4.0, 1.5, -3.5), Vector3(13.0, 3.0, 0.5), Color("#ea580c"), "FIRE_ONLY", true)
 
 	_add_interactable(Vector3(-8.5, 1.2, 6.2), Color("#f97316"), "🕯️ עמדת צל א'", "ALL", func():
+		_mark_mechanism_active("s8_a", "🕯️ עמדת צל א'")
 		PolarityState.record_clue("ספרה 1 (צל א')", "הספרה הראשונה במבוך היא: 5", "FIRE")
 		PolarityState.say("עמדת צל א'", "חרוט על העמוד: 'הספרה הראשונה היא 5.'")
-	)
+	, "", "s8_a")
 	_add_interactable(Vector3(8.5, 1.2, 2.5), Color("#0ea5e9"), "❄️ עמדת צל ב'", "ICE_ONLY", func():
+		_mark_mechanism_active("s8_b", "❄️ עמדת צל ב'")
 		PolarityState.record_clue("ספרה 2 (צל ב')", "הספרה השנייה במבוך היא: 0", "ICE")
 		PolarityState.say("עמדת צל ב'", "זוהר בכפור: 'הספרה השנייה היא 0.'")
-	)
+	, "", "s8_b")
 	_add_interactable(Vector3(-8.5, 1.2, -1.5), Color("#ea580c"), "🔥 עמדת צל ג'", "FIRE_ONLY", func():
+		_mark_mechanism_active("s8_c", "🔥 עמדת צל ג'")
 		PolarityState.record_clue("ספרה 3 (צל ג')", "הספרה השלישית במבוך היא: 7", "FIRE")
 		PolarityState.say("עמדת צל ג'", "בוער באש: 'הספרה השלישית היא 7.'")
-	)
+	, "", "s8_c")
 	_add_interactable(Vector3(8.5, 1.2, -5.8), Color("#38bdf8"), "💎 עמדת צל ד'", "ALL", func():
+		_mark_mechanism_active("s8_d", "💎 עמדת צל ד'")
 		PolarityState.record_clue("ספרה 4 (צל ד')", "הספרה הרביעית במבוך היא: 2 (קוד מלא: 5072)", "ICE")
 		PolarityState.say("עמדת צל ד'", "הספרה הרביעית היא 2! הקוד המלא לשער היציאה הוא 5072.")
-	)
+	, "", "s8_d")
 	_add_interactable(Vector3(0.0, 1.6, -10.8), Color("#22c55e"), "🔐 שער היציאה מהמבוך", "ALL", func():
 		puzzles.open_numeric_lock("s8_maze", "🔐 מנעול מבוך הצללים התרמי", "הזן את קוד 4 הספרות שנאסף במבוך", "5072")
 	)
@@ -993,33 +1077,38 @@ func _build_stage_9() -> void:
 	current_stage_hint = "הפעל 2 מוטות חום באש ו-2 מוטות קירור בקרח כדי לאזן את הכור המרכזי (רצף: להבה, אנרגיה, כפור, מנסרה)."
 	_add_interactable(Vector3(-7.0, 1.2, 3.5), Color("#ea580c"), "🔥 מוט חום אלפא", "FIRE_ONLY", func():
 		PolarityState.stage_flags["rod_fire_1"] = true
+		_mark_mechanism_active("rod_fire_1", "🔥 מוט חום אלפא")
 		AudioEngine6.play_keypad_beep(1)
 		_check_stage_9_rods("מוט חום אלפא הופעל!")
-	)
+	, "", "rod_fire_1")
 	_add_interactable(Vector3(-7.0, 1.2, -3.5), Color("#f97316"), "🔥 מוט חום בטא", "FIRE_ONLY", func():
 		PolarityState.stage_flags["rod_fire_2"] = true
+		_mark_mechanism_active("rod_fire_2", "🔥 מוט חום בטא")
 		AudioEngine6.play_keypad_beep(2)
 		_check_stage_9_rods("מוט חום בטא הופעל!")
-	)
+	, "", "rod_fire_2")
 	_add_interactable(Vector3(7.0, 1.2, 3.5), Color("#38bdf8"), "❄️ מוט קירור גמא", "ICE_ONLY", func():
 		PolarityState.stage_flags["rod_ice_1"] = true
+		_mark_mechanism_active("rod_ice_1", "❄️ מוט קירור גמא")
 		AudioEngine6.play_keypad_beep(3)
 		_check_stage_9_rods("מוט קירור גמא הופעל!")
-	)
+	, "", "rod_ice_1")
 	_add_interactable(Vector3(7.0, 1.2, -3.5), Color("#0284c7"), "❄️ מוט קירור דלתא", "ICE_ONLY", func():
 		PolarityState.stage_flags["rod_ice_2"] = true
+		_mark_mechanism_active("rod_ice_2", "❄️ מוט קירור דלתא")
 		AudioEngine6.play_keypad_beep(4)
 		_check_stage_9_rods("מוט קירור דלתא הופעל!")
-	)
+	, "", "rod_ice_2")
 
 	_add_interactable(Vector3(0.0, 1.4, -1.5), Color("#facc15"), "⚛️ ליבת כור האיזון", "ALL", func():
 		var active := _count_stage_9_rods()
 		if active < 4:
 			PolarityState.say("ליבת הכור", "הכור לא מאוזן! הופעלו %d מתוך 4 מוטות (2 באש ו-2 בקרח)." % active)
 		else:
+			_mark_mechanism_active("s9_core_hub", "⚛️ ליבת כור האיזון")
 			PolarityState.record_clue("רצף יציבות הכור", "האיזון הושג: 🔥 להבה ➔ ⚡ אנרגיה ➔ ❄️ כפור ➔ 💎 מנסרה", "FIRE")
 			PolarityState.say("ליבת הכור", "הכור מאוזן לחלוטין! הזן בשער היציאה: 🔥 להבה, ⚡ אנרגיה, ❄️ כפור, 💎 מנסרה.")
-	)
+	, "", "s9_core_hub")
 
 	_add_interactable(Vector3(0.0, 1.6, -10.8), Color("#22c55e"), "🚪 שער יציאת הכור", "ALL", func():
 		if _count_stage_9_rods() < 4:
@@ -1049,17 +1138,19 @@ func _build_stage_10() -> void:
 
 	_add_interactable(Vector3(-6.5, 1.2, 0.0), Color("#ea580c"), "🔥 חותם הלהבה העליון", "FIRE_ONLY", func():
 		PolarityState.stage_flags["seal_fire"] = true
+		_mark_mechanism_active("seal_fire", "🔥 חותם הלהבה העליון")
 		AudioEngine6.play_keypad_beep(1)
 		PolarityState.record_clue("חותם הלהבה (96)", "שוחרר חותם הלהבה! קוד האש הראשי: 96", "FIRE")
 		PolarityState.say("חותם הלהבה", "חותם האש נשבר! שתי הספרות הראשונות של קוד הארכיטקט הן 96.")
-	)
+	, "", "seal_fire")
 
 	_add_interactable(Vector3(6.5, 1.2, 0.0), Color("#38bdf8"), "❄️ חותם הכפור העליון", "ICE_ONLY", func():
 		PolarityState.stage_flags["seal_ice"] = true
+		_mark_mechanism_active("seal_ice", "❄️ חותם הכפור העליון")
 		AudioEngine6.play_keypad_beep(3)
 		PolarityState.record_clue("חותם הכפור (42)", "שוחרר חותם הכפור! קוד הקרח המשלים: 42", "ICE")
 		PolarityState.say("חותם הכפור", "חותם הכפור נשבר! שתי הספרות האחרונות של קוד הארכיטקט הן 42.")
-	)
+	, "", "seal_ice")
 
 	_add_interactable(Vector3(0.0, 1.4, -5.8), Color("#facc15"), "👑 מסוף ליבת הארכיטקט", "ALL", func():
 		var f_ok: bool = PolarityState.stage_flags.get("seal_fire", false)
@@ -1080,10 +1171,12 @@ func _build_stage_10() -> void:
 func _on_puzzle_solved(puzzle_id: String) -> void:
 	if puzzle_id == "s1_vault":
 		PolarityState.stage_flags["s1_unlocked"] = true
+		_mark_mechanism_active("s1_vault", "🔐 כספת המבואה")
 		PolarityState.add_item("master_key_1", "מפתח המבואה", "🗝️", "פותח את שער היציאה של שלב 1")
 		PolarityState.say("כספת המבואה", "הכספת נפתחה! אספת את 🗝️ מפתח המבואה. בחר אותו בתיק החפצים בצד ימין והשתמש בו על שער היציאה!")
 	elif puzzle_id == "s2_symbols":
 		PolarityState.stage_flags["s2_unlocked"] = true
+		_mark_mechanism_active("s2_symbols", "🔮 מנעול הסמלים")
 		PolarityState.say("מנעול הסמלים", "הרצף אושר! שער היציאה מהספרייה נפתח.")
 	elif puzzle_id == "s10_core":
 		PolarityState.stage_flags["s10_unlocked"] = true
@@ -1118,25 +1211,42 @@ func _create_box(pos: Vector3, sz: Vector3, col: Color, mode: String, has_collis
 		body.add_child(col_shape)
 
 	if mode != "ALL":
-		polarity_nodes.append({"node": body, "mode": mode, "collision": col_shape})
+		polarity_nodes.append({
+			"node": body,
+			"mode": mode,
+			"collision": col_shape,
+			"mesh": mesh_inst,
+			"base_y": pos.y
+		})
 	return mesh_inst
 
-func _add_interactable(pos: Vector3, col: Color, title_txt: String, mode: String, callback: Callable, look_desc: String = "") -> void:
+func _add_interactable(pos: Vector3, col: Color, title_txt: String, mode: String, callback: Callable, look_desc: String = "", mech_id: String = "") -> void:
 	var root := Node3D.new()
 	root.position = pos
 	room_root.add_child(root)
 
-	var mesh_inst := MeshInstance3D.new()
-	var box := BoxMesh.new()
-	box.size = Vector3(1.1, 1.8, 1.1)
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = col
 	mat.emission_enabled = true
 	mat.emission = col
 	mat.emission_energy_multiplier = 0.85
+
+	var mesh_inst := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(1.1, 1.8, 1.1)
 	box.material = mat
 	mesh_inst.mesh = box
 	root.add_child(mesh_inst)
+
+	var ring := MeshInstance3D.new()
+	var t_mesh := TorusMesh.new()
+	t_mesh.inner_radius = 0.78
+	t_mesh.outer_radius = 0.92
+	ring.mesh = t_mesh
+	ring.rotation_degrees = Vector3(90, 0, 0)
+	ring.position = Vector3(0, -0.82, 0)
+	ring.visible = false
+	root.add_child(ring)
 
 	var lbl := Label3D.new()
 	lbl.text = title_txt
@@ -1146,6 +1256,14 @@ func _add_interactable(pos: Vector3, col: Color, title_txt: String, mode: String
 	lbl.outline_size = 8
 	root.add_child(lbl)
 
+	if mech_id != "":
+		mechanism_visuals[mech_id] = {
+			"mat": mat,
+			"ring": ring,
+			"lbl": lbl,
+			"mesh": mesh_inst
+		}
+
 	interactables.append({
 		"node": root,
 		"title": title_txt,
@@ -1153,4 +1271,10 @@ func _add_interactable(pos: Vector3, col: Color, title_txt: String, mode: String
 		"callback": callback
 	})
 	if mode != "ALL":
-		polarity_nodes.append({"node": root, "mode": mode, "collision": null})
+		polarity_nodes.append({
+			"node": root,
+			"mode": mode,
+			"collision": null,
+			"mesh": mesh_inst,
+			"base_y": pos.y
+		})

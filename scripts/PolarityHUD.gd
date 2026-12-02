@@ -100,6 +100,7 @@ func show_main_menu() -> void:
 	_hud_cam_rot_dir = 0.0
 	hud_root.visible = false
 	main_menu_layer.visible = true
+	AudioEngine6.set_music_active(false)
 	if name_input:
 		name_input.text = PolarityState.player_name
 	_refresh_character_cards()
@@ -902,11 +903,11 @@ func _build_victory_panel() -> void:
 	victory_panel = PanelContainer.new()
 	victory_panel.visible = false
 	victory_panel.set_anchors_preset(Control.PRESET_CENTER)
-	victory_panel.custom_minimum_size = Vector2(460, 280)
-	victory_panel.offset_left = -230
-	victory_panel.offset_right = 230
-	victory_panel.offset_top = -140
-	victory_panel.offset_bottom = 140
+	victory_panel.custom_minimum_size = Vector2(500, 320)
+	victory_panel.offset_left = -250
+	victory_panel.offset_right = 250
+	victory_panel.offset_top = -160
+	victory_panel.offset_bottom = 160
 	var st := StyleBoxFlat.new()
 	st.bg_color = Color("#06131a")
 	st.border_color = Color("#22c55e")
@@ -937,8 +938,11 @@ func _build_victory_panel() -> void:
 	next_btn.custom_minimum_size = Vector2(0, 44)
 	next_btn.pressed.connect(func():
 		victory_panel.visible = false
-		var nxt := mini(PolarityState.current_stage + 1, 10)
-		emit_signal("stage_selected", nxt)
+		if PolarityState.current_stage >= 10:
+			show_main_menu()
+		else:
+			var nxt := mini(PolarityState.current_stage + 1, 10)
+			emit_signal("stage_selected", nxt)
 	)
 	vbox.add_child(next_btn)
 
@@ -946,9 +950,17 @@ func show_stage_victory() -> void:
 	var t_str := PolarityState.get_elapsed_time_str()
 	OfflineCloudSync.record_stage_clear(PolarityState.current_stage, t_str)
 	AudioEngine6.play_unlock_success()
-	victory_summary.text = "כל הכבוד %s! %s הושלם בזמן %s!\nהשיא נשמר מקומית ותסונכרן לטבלת השיאים." % [
-		PolarityState.player_name, PolarityState.STAGES[PolarityState.current_stage]["title"], t_str
-	]
+
+	if PolarityState.current_stage >= 10:
+		var char_name := str(PolarityState.get_selected_character().get("name", "הגיבור"))
+		var cleared_count: int = OfflineCloudSync.local_data.get("completed_stages", {}).size()
+		victory_summary.text = "🎉 סיכום מסע מלא — אחוזת המראות נכבשה!\n\n👤 שחקן: %s\n🦸 דמות: %s (בליווי ספארק 🐕)\n🏛 שלבים שהושלמו: %d / 10\n⏱ זמן ריצה: %s\n\nכל הכבוד! האש והקרח מאוזנים." % [
+			PolarityState.player_name, char_name, maxi(cleared_count, 1), t_str
+		]
+	else:
+		victory_summary.text = "כל הכבוד %s! %s הושלם בזמן %s!\nהשיא נשמר מקומית ותסונכרן לטבלת השיאים." % [
+			PolarityState.player_name, PolarityState.STAGES[PolarityState.current_stage]["title"], t_str
+		]
 	victory_panel.visible = true
 
 func _on_polarity_changed(is_ice_mode: bool) -> void:
@@ -964,7 +976,7 @@ func _on_polarity_changed(is_ice_mode: bool) -> void:
 
 func _on_stage_changed(stage_index: int) -> void:
 	stage_title_lbl.text = PolarityState.STAGES[stage_index]["title"]
-	clues_label.text = "[right][color=#94a3b8]חקור את חדר האש וחדר הקרח כדי לאסוף רמזים...[/color][/right]"
+	clues_label.text = "[right][color=#94a3b8]חקור את החדר ואת חדר הקרח כדי לאסוף רמזים...[/color][/right]"
 	dialogue_panel.visible = false
 	_on_inventory_updated()
 
