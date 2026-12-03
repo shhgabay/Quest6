@@ -8,6 +8,7 @@ var active_puzzle_id: String = ""
 var target_code: String = ""
 var current_input: String = ""
 var puzzle_type: String = "numeric" # "numeric" | "colors"
+var _verify_token: int = 0
 
 var panel: PanelContainer
 var title_lbl: Label
@@ -95,32 +96,40 @@ func _build_ui() -> void:
 	vbox.add_child(close_btn)
 
 func open_numeric_lock(puzzle_id: String, title: String, subtitle: String, code: String) -> void:
+	_verify_token += 1
 	active_puzzle_id = puzzle_id
 	puzzle_type = "numeric"
 	target_code = code
 	current_input = ""
-	title_lbl.text = title
-	hint_lbl.text = subtitle
+	if is_instance_valid(title_lbl):
+		title_lbl.text = title
+	if is_instance_valid(hint_lbl):
+		hint_lbl.text = subtitle
 	_populate_numeric_grid()
 	_refresh_display()
 	visible = true
-	if first_btn:
+	if is_instance_valid(first_btn):
 		first_btn.grab_focus()
 
 func open_color_sequence_lock(puzzle_id: String, title: String, subtitle: String, sequence: Array[String]) -> void:
+	_verify_token += 1
 	active_puzzle_id = puzzle_id
 	puzzle_type = "colors"
 	target_code = ",".join(sequence)
 	current_input = ""
-	title_lbl.text = title
-	hint_lbl.text = subtitle
+	if is_instance_valid(title_lbl):
+		title_lbl.text = title
+	if is_instance_valid(hint_lbl):
+		hint_lbl.text = subtitle
 	_populate_color_grid()
 	_refresh_display()
 	visible = true
-	if first_btn:
+	if is_instance_valid(first_btn):
 		first_btn.grab_focus()
 
 func _populate_numeric_grid() -> void:
+	if not is_instance_valid(grid_box):
+		return
 	for c in grid_box.get_children():
 		c.queue_free()
 	grid_box.columns = 3
@@ -139,6 +148,8 @@ func _populate_numeric_grid() -> void:
 			first_btn = btn
 
 func _populate_color_grid() -> void:
+	if not is_instance_valid(grid_box):
+		return
 	for c in grid_box.get_children():
 		c.queue_free()
 	grid_box.columns = 2
@@ -174,13 +185,15 @@ func _on_num_key(k: String) -> void:
 		return
 	if current_input.length() < target_code.length():
 		current_input += k
-		AudioEngine6.play_keypad_beep(int(k) % 6)
+		if is_instance_valid(AudioEngine6):
+			AudioEngine6.play_keypad_beep(int(k) % 6)
 		_refresh_display()
 		if current_input.length() == target_code.length():
 			_verify_solution()
 
 func _on_symbol_key(sym_id: String, idx: int) -> void:
-	AudioEngine6.play_keypad_beep(idx)
+	if is_instance_valid(AudioEngine6):
+		AudioEngine6.play_keypad_beep(idx)
 	if current_input == "":
 		current_input = sym_id
 	else:
@@ -192,11 +205,15 @@ func _on_symbol_key(sym_id: String, idx: int) -> void:
 		_verify_solution()
 
 func _clear_input() -> void:
+	_verify_token += 1
 	current_input = ""
-	AudioEngine6.play_keypad_beep(0)
+	if is_instance_valid(AudioEngine6):
+		AudioEngine6.play_keypad_beep(0)
 	_refresh_display()
 
 func _refresh_display() -> void:
+	if not is_instance_valid(display_lbl):
+		return
 	if puzzle_type == "numeric":
 		var masked: String = current_input
 		while masked.length() < target_code.length():
@@ -215,24 +232,39 @@ func _refresh_display() -> void:
 			display_lbl.text = " ➔ ".join(icons)
 
 func _verify_solution() -> void:
+	_verify_token += 1
+	var my_token := _verify_token
+	var solved_id := active_puzzle_id
+
 	if current_input == target_code:
-		AudioEngine6.play_unlock_success()
-		display_lbl.add_theme_color_override("font_color", Color("#22c55e"))
-		display_lbl.text = "✓ נפתח בהצלחה!"
+		if is_instance_valid(AudioEngine6):
+			AudioEngine6.play_unlock_success()
+		if is_instance_valid(display_lbl):
+			display_lbl.add_theme_color_override("font_color", Color("#22c55e"))
+			display_lbl.text = "✓ נפתח בהצלחה!"
 		await get_tree().create_timer(0.55).timeout
-		display_lbl.add_theme_color_override("font_color", Color("#38bdf8"))
+		if not is_inside_tree() or my_token != _verify_token:
+			return
+		if is_instance_valid(display_lbl):
+			display_lbl.add_theme_color_override("font_color", Color("#38bdf8"))
 		visible = false
-		emit_signal("puzzle_solved", active_puzzle_id)
+		emit_signal("puzzle_solved", solved_id)
 	else:
-		AudioEngine6.play_error_buzz()
-		display_lbl.add_theme_color_override("font_color", Color("#ef4444"))
-		display_lbl.text = "✗ קוד שגוי"
+		if is_instance_valid(AudioEngine6):
+			AudioEngine6.play_error_buzz()
+		if is_instance_valid(display_lbl):
+			display_lbl.add_theme_color_override("font_color", Color("#ef4444"))
+			display_lbl.text = "✗ קוד שגוי"
 		await get_tree().create_timer(0.55).timeout
-		display_lbl.add_theme_color_override("font_color", Color("#38bdf8"))
+		if not is_inside_tree() or my_token != _verify_token:
+			return
+		if is_instance_valid(display_lbl):
+			display_lbl.add_theme_color_override("font_color", Color("#38bdf8"))
 		current_input = ""
 		_refresh_display()
 
 func close_puzzle() -> void:
+	_verify_token += 1
 	visible = false
 	emit_signal("puzzle_closed")
 

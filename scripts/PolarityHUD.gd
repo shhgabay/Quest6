@@ -14,6 +14,7 @@ var top_bar: PanelContainer
 var stage_title_lbl: Label
 var timer_lbl: Label
 var polarity_btn: Button
+var mute_btn: Button
 var inv_box: HBoxContainer
 var inv_empty_lbl: Label
 var clues_label: RichTextLabel
@@ -51,6 +52,7 @@ var cut_title: Label
 var cut_sub: Label
 var is_cutscene_playing: bool = false
 var active_cutscene_stage: int = 1
+var cutscene_tween: Tween
 
 # חלונות קופצים במשחק (בורר שלבים + מסך ניצחון)
 var stage_select_panel: PanelContainer
@@ -70,14 +72,21 @@ func _ready() -> void:
 	_build_stage_selector()
 	_build_victory_panel()
 
-	PolarityState.polarity_changed.connect(_on_polarity_changed)
-	PolarityState.stage_changed.connect(_on_stage_changed)
-	PolarityState.inventory_updated.connect(_on_inventory_updated)
-	PolarityState.clue_added.connect(_on_clue_added)
-	PolarityState.dialogue_requested.connect(_on_dialogue_requested)
+	if is_instance_valid(PolarityState):
+		if not PolarityState.polarity_changed.is_connected(_on_polarity_changed):
+			PolarityState.polarity_changed.connect(_on_polarity_changed)
+		if not PolarityState.stage_changed.is_connected(_on_stage_changed):
+			PolarityState.stage_changed.connect(_on_stage_changed)
+		if not PolarityState.inventory_updated.is_connected(_on_inventory_updated):
+			PolarityState.inventory_updated.connect(_on_inventory_updated)
+		if not PolarityState.clue_added.is_connected(_on_clue_added):
+			PolarityState.clue_added.connect(_on_clue_added)
+		if not PolarityState.dialogue_requested.is_connected(_on_dialogue_requested):
+			PolarityState.dialogue_requested.connect(_on_dialogue_requested)
 
-	_on_polarity_changed(PolarityState.is_ice())
-	_on_stage_changed(PolarityState.current_stage)
+		_on_polarity_changed(PolarityState.is_ice())
+		_on_stage_changed(PolarityState.current_stage)
+
 	_set_active_verb("TAKE")
 	show_main_menu()
 
@@ -91,23 +100,28 @@ func _expand_game_window() -> void:
 		win.position = (scr_size - win.size) / 2.0
 
 func _process(_delta: float) -> void:
-	if timer_lbl and not is_cutscene_playing and not main_menu_layer.visible:
+	if is_instance_valid(timer_lbl) and not is_cutscene_playing and is_instance_valid(main_menu_layer) and not main_menu_layer.visible:
 		timer_lbl.text = "⏱ " + PolarityState.get_elapsed_time_str()
-	if absf(_hud_cam_rot_dir) > 0.01 and not is_cutscene_playing and not main_menu_layer.visible:
+	if absf(_hud_cam_rot_dir) > 0.01 and not is_cutscene_playing and is_instance_valid(main_menu_layer) and not main_menu_layer.visible:
 		emit_signal("camera_rotate_requested", _hud_cam_rot_dir)
 
 func show_main_menu() -> void:
 	_hud_cam_rot_dir = 0.0
-	hud_root.visible = false
-	main_menu_layer.visible = true
-	AudioEngine6.set_music_active(false)
-	if name_input:
+	if is_instance_valid(hud_root):
+		hud_root.visible = false
+	if is_instance_valid(main_menu_layer):
+		main_menu_layer.visible = true
+	if is_instance_valid(AudioEngine6):
+		AudioEngine6.set_music_active(false)
+	if is_instance_valid(name_input):
 		name_input.text = PolarityState.player_name
 	_refresh_character_cards()
 
 func hide_main_menu() -> void:
-	main_menu_layer.visible = false
-	hud_root.visible = true
+	if is_instance_valid(main_menu_layer):
+		main_menu_layer.visible = false
+	if is_instance_valid(hud_root):
+		hud_root.visible = true
 
 # ==============================================================================
 # מסך פתיחה יוקרתי ומיוחד
@@ -158,11 +172,7 @@ func _build_main_menu() -> void:
 	stage_pick_btn = Button.new()
 	stage_pick_btn.text = "🏛 שלב התחלה: 1"
 	stage_pick_btn.custom_minimum_size = Vector2(200, 42)
-	stage_pick_btn.pressed.connect(func():
-		selected_start_stage = (selected_start_stage % 10) + 1
-		stage_pick_btn.text = "🏛 שלב התחלה: %d" % selected_start_stage
-		AudioEngine6.play_keypad_beep(selected_start_stage % 5)
-	)
+	stage_pick_btn.pressed.connect(_on_cycle_start_stage_pressed)
 	top_inputs.add_child(stage_pick_btn)
 
 	name_input = LineEdit.new()
@@ -171,10 +181,7 @@ func _build_main_menu() -> void:
 	name_input.alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	name_input.custom_minimum_size = Vector2(280, 42)
 	name_input.add_theme_font_size_override("font_size", 17)
-	name_input.text_changed.connect(func(new_txt: String):
-		var clean := new_txt.strip_edges()
-		PolarityState.player_name = clean if clean != "" else "שחקן"
-	)
+	name_input.text_changed.connect(_on_player_name_changed)
 	top_inputs.add_child(name_input)
 
 	var name_lbl := Label.new()
@@ -211,7 +218,7 @@ func _build_main_menu() -> void:
 	credits_btn.text = "🎬 קרדיטים"
 	credits_btn.custom_minimum_size = Vector2(170, 50)
 	credits_btn.add_theme_font_size_override("font_size", 18)
-	credits_btn.pressed.connect(func(): credits_panel.visible = true)
+	credits_btn.pressed.connect(_on_open_credits_pressed)
 	actions_row.add_child(credits_btn)
 
 	var lb_btn := Button.new()
@@ -231,14 +238,33 @@ func _build_main_menu() -> void:
 	p_st.set_border_width_all(2)
 	p_st.set_corner_radius_all(12)
 	play_btn.add_theme_stylebox_override("normal", p_st)
-	play_btn.pressed.connect(func():
-		OfflineCloudSync._save_local()
-		hide_main_menu()
-		emit_signal("start_game_requested", selected_start_stage)
-	)
+	play_btn.pressed.connect(_on_start_adventure_pressed)
 	actions_row.add_child(play_btn)
 
+func _on_cycle_start_stage_pressed() -> void:
+	selected_start_stage = (selected_start_stage % 10) + 1
+	if is_instance_valid(stage_pick_btn):
+		stage_pick_btn.text = "🏛 שלב התחלה: %d" % selected_start_stage
+	if is_instance_valid(AudioEngine6):
+		AudioEngine6.play_keypad_beep(selected_start_stage % 5)
+
+func _on_player_name_changed(new_txt: String) -> void:
+	var clean := new_txt.strip_edges()
+	PolarityState.player_name = clean if clean != "" else "שחקן"
+
+func _on_open_credits_pressed() -> void:
+	if is_instance_valid(credits_panel):
+		credits_panel.visible = true
+
+func _on_start_adventure_pressed() -> void:
+	if is_instance_valid(OfflineCloudSync):
+		OfflineCloudSync._save_local()
+	hide_main_menu()
+	emit_signal("start_game_requested", selected_start_stage)
+
 func _refresh_character_cards() -> void:
+	if not is_instance_valid(char_cards_box):
+		return
 	for c in char_cards_box.get_children():
 		c.queue_free()
 
@@ -285,15 +311,18 @@ func _refresh_character_cards() -> void:
 		r_lbl.add_theme_color_override("font_color", Color("#94a3b8"))
 		inner.add_child(r_lbl)
 
-		btn.pressed.connect(func():
-			PolarityState.set_selected_character(cid)
-			AudioEngine6.play_keypad_beep(2)
-			_refresh_character_cards()
-		)
+		btn.pressed.connect(_on_character_card_selected.bind(cid))
 		char_cards_box.add_child(btn)
 
 	var sel_data := PolarityState.get_selected_character()
-	char_preview_name.text = "דמות נבחרת: %s — %s" % [str(sel_data["name"]), str(sel_data["role"])]
+	if is_instance_valid(char_preview_name):
+		char_preview_name.text = "דמות נבחרת: %s — %s" % [str(sel_data["name"]), str(sel_data["role"])]
+
+func _on_character_card_selected(cid: String) -> void:
+	PolarityState.set_selected_character(cid)
+	if is_instance_valid(AudioEngine6):
+		AudioEngine6.play_keypad_beep(2)
+	_refresh_character_cards()
 
 func _load_or_generate_portrait(c_data: Dictionary) -> Texture2D:
 	var path: String = str(c_data.get("portrait", ""))
@@ -364,8 +393,12 @@ func _build_credits_panel() -> void:
 	var close := Button.new()
 	close.text = "סגור קרדיטים"
 	close.custom_minimum_size = Vector2(0, 42)
-	close.pressed.connect(func(): credits_panel.visible = false)
+	close.pressed.connect(_on_close_credits_pressed)
 	vbox.add_child(close)
+
+func _on_close_credits_pressed() -> void:
+	if is_instance_valid(credits_panel):
+		credits_panel.visible = false
 
 func _build_leaderboard_panel() -> void:
 	lb_http = HTTPRequest.new()
@@ -409,16 +442,25 @@ func _build_leaderboard_panel() -> void:
 	var close := Button.new()
 	close.text = "סגור טבלת שיאים"
 	close.custom_minimum_size = Vector2(0, 42)
-	close.pressed.connect(func(): leaderboard_panel.visible = false)
+	close.pressed.connect(_on_close_leaderboard_pressed)
 	vbox.add_child(close)
 
+func _on_close_leaderboard_pressed() -> void:
+	if is_instance_valid(leaderboard_panel):
+		leaderboard_panel.visible = false
+
 func _open_leaderboard() -> void:
+	if not is_instance_valid(leaderboard_panel) or not is_instance_valid(leaderboard_text):
+		return
 	leaderboard_panel.visible = true
 	leaderboard_text.text = "[center][color=#94a3b8]טוען שיאים מהענן (ומציג שיאים מקומיים)...[/color][/center]"
-	var url := OfflineCloudSync.BASE_URL + "/leaderboard?pageSize=15"
-	lb_http.request(url)
+	if is_instance_valid(lb_http) and is_instance_valid(OfflineCloudSync):
+		var url := OfflineCloudSync.BASE_URL + "/leaderboard?pageSize=15"
+		lb_http.request(url)
 
 func _on_lb_loaded(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	if not is_instance_valid(leaderboard_text):
+		return
 	var lines: Array[String] = []
 	if result == HTTPRequest.RESULT_SUCCESS and code == 200:
 		var parsed = JSON.parse_string(body.get_string_from_utf8())
@@ -474,37 +516,34 @@ func _build_hud() -> void:
 
 	var stages_btn := Button.new()
 	stages_btn.text = "🏛 10 השלבים"
-	stages_btn.pressed.connect(func(): stage_select_panel.visible = !stage_select_panel.visible)
+	stages_btn.pressed.connect(_on_toggle_stage_select_pressed)
 	hbox.add_child(stages_btn)
 
 	var spark_btn := Button.new()
 	spark_btn.text = "🐕 שאל את ספארק"
-	spark_btn.pressed.connect(func(): emit_signal("hint_requested"))
+	spark_btn.pressed.connect(_on_spark_hint_pressed)
 	hbox.add_child(spark_btn)
 
 	var rot_left_btn := Button.new()
 	rot_left_btn.text = "↺ סובב שמאל"
-	rot_left_btn.button_down.connect(func(): _hud_cam_rot_dir = 1.0)
-	rot_left_btn.button_up.connect(func(): _hud_cam_rot_dir = 0.0)
+	rot_left_btn.button_down.connect(_on_rot_left_down)
+	rot_left_btn.button_up.connect(_on_rot_released)
 	hbox.add_child(rot_left_btn)
 
 	var rot_right_btn := Button.new()
 	rot_right_btn.text = "↻ סובב ימין"
-	rot_right_btn.button_down.connect(func(): _hud_cam_rot_dir = -1.0)
-	rot_right_btn.button_up.connect(func(): _hud_cam_rot_dir = 0.0)
+	rot_right_btn.button_down.connect(_on_rot_right_down)
+	rot_right_btn.button_up.connect(_on_rot_released)
 	hbox.add_child(rot_right_btn)
 
 	var reset_cam_btn := Button.new()
 	reset_cam_btn.text = "🎯 אפס מבט (R)"
-	reset_cam_btn.pressed.connect(func(): emit_signal("camera_reset_requested"))
+	reset_cam_btn.pressed.connect(_on_reset_cam_pressed)
 	hbox.add_child(reset_cam_btn)
 
-	var mute_btn := Button.new()
+	mute_btn = Button.new()
 	mute_btn.text = "🔊 סאונד"
-	mute_btn.pressed.connect(func():
-		AudioEngine6.toggle_mute()
-		mute_btn.text = "🔇 מושתק" if AudioEngine6.is_muted else "🔊 סאונד"
-	)
+	mute_btn.pressed.connect(_on_toggle_mute_pressed)
 	hbox.add_child(mute_btn)
 
 	timer_lbl = Label.new()
@@ -523,7 +562,7 @@ func _build_hud() -> void:
 	polarity_btn = Button.new()
 	polarity_btn.custom_minimum_size = Vector2(195, 40)
 	polarity_btn.add_theme_font_size_override("font_size", 15)
-	polarity_btn.pressed.connect(func(): PolarityState.toggle_polarity())
+	polarity_btn.pressed.connect(_on_polarity_toggle_pressed)
 	hbox.add_child(polarity_btn)
 
 	var side_vbox := VBoxContainer.new()
@@ -659,7 +698,7 @@ func _build_hud() -> void:
 		btn.text = str(vd["label"])
 		btn.custom_minimum_size = Vector2(165, 40)
 		btn.add_theme_font_size_override("font_size", 15)
-		btn.pressed.connect(func(): _set_active_verb(vid))
+		btn.pressed.connect(_set_active_verb.bind(vid))
 		v_hbox.add_child(btn)
 		verb_buttons[vid] = btn
 
@@ -670,10 +709,40 @@ func _build_hud() -> void:
 	action_status_lbl.add_theme_color_override("font_color", Color("#38bdf8"))
 	v_hbox.add_child(action_status_lbl)
 
+func _on_toggle_stage_select_pressed() -> void:
+	if is_instance_valid(stage_select_panel):
+		stage_select_panel.visible = not stage_select_panel.visible
+
+func _on_spark_hint_pressed() -> void:
+	emit_signal("hint_requested")
+
+func _on_rot_left_down() -> void:
+	_hud_cam_rot_dir = 1.0
+
+func _on_rot_right_down() -> void:
+	_hud_cam_rot_dir = -1.0
+
+func _on_rot_released() -> void:
+	_hud_cam_rot_dir = 0.0
+
+func _on_reset_cam_pressed() -> void:
+	emit_signal("camera_reset_requested")
+
+func _on_toggle_mute_pressed() -> void:
+	if is_instance_valid(AudioEngine6) and is_instance_valid(mute_btn):
+		AudioEngine6.toggle_mute()
+		mute_btn.text = "🔇 מושתק" if AudioEngine6.is_muted else "🔊 סאונד"
+
+func _on_polarity_toggle_pressed() -> void:
+	if is_instance_valid(PolarityState):
+		PolarityState.toggle_polarity()
+
 func _set_active_verb(verb_id: String) -> void:
 	active_verb = verb_id
 	for k in verb_buttons.keys():
 		var b: Button = verb_buttons[k]
+		if not is_instance_valid(b):
+			continue
 		var is_sel: bool = (k == verb_id)
 		var st := StyleBoxFlat.new()
 		st.bg_color = Color("#0284c7") if is_sel else Color("#1e293b")
@@ -686,7 +755,7 @@ func _set_active_verb(verb_id: String) -> void:
 	emit_signal("verb_changed", verb_id)
 
 func _update_action_status_text() -> void:
-	if not action_status_lbl:
+	if not is_instance_valid(action_status_lbl):
 		return
 	var sel_item_name := ""
 	for it: Dictionary in PolarityState.inventory:
@@ -794,13 +863,18 @@ func _build_cutscene_overlay() -> void:
 	vbox.add_child(skip_btn)
 
 func play_stage_cutscene(stage_num: int) -> void:
+	if cutscene_tween and cutscene_tween.is_valid():
+		cutscene_tween.kill()
 	active_cutscene_stage = stage_num
 	is_cutscene_playing = true
-	cutscene_layer.visible = true
+	if is_instance_valid(cutscene_layer):
+		cutscene_layer.visible = true
 
 	var info: Dictionary = PolarityState.STAGES.get(stage_num, {})
-	cut_sub.text = "אחוזת המראות של הארכיטקט  •  " + str(info.get("subtitle", ""))
-	cut_title.text = str(info.get("title", "שלב " + str(stage_num)))
+	if is_instance_valid(cut_sub):
+		cut_sub.text = "אחוזת המראות של הארכיטקט  •  " + str(info.get("subtitle", ""))
+	if is_instance_valid(cut_title):
+		cut_title.text = str(info.get("title", "שלב " + str(stage_num)))
 
 	var vid_path: String = str(info.get("cutscene_video", ""))
 	if vid_path == "":
@@ -808,44 +882,58 @@ func play_stage_cutscene(stage_num: int) -> void:
 		if ResourceLoader.exists(auto_path):
 			vid_path = auto_path
 
-	if vid_path != "" and ResourceLoader.exists(vid_path):
+	if vid_path != "" and ResourceLoader.exists(vid_path) and is_instance_valid(video_player):
 		var stream := load(vid_path)
 		if stream:
-			fire_rift_bar.visible = false
-			ice_rift_bar.visible = false
-			center_spark_flash.visible = false
+			if is_instance_valid(fire_rift_bar):
+				fire_rift_bar.visible = false
+			if is_instance_valid(ice_rift_bar):
+				ice_rift_bar.visible = false
+			if is_instance_valid(center_spark_flash):
+				center_spark_flash.visible = false
 			video_player.stream = stream
 			video_player.visible = true
 			video_player.play()
 			return
 
-	video_player.visible = false
-	fire_rift_bar.visible = true
-	ice_rift_bar.visible = true
-	center_spark_flash.visible = true
-	AudioEngine6.play_ice_shift()
+	if is_instance_valid(video_player):
+		video_player.visible = false
+	if is_instance_valid(fire_rift_bar):
+		fire_rift_bar.visible = true
+		fire_rift_bar.offset_left = -10
+		fire_rift_bar.offset_right = 2
+	if is_instance_valid(ice_rift_bar):
+		ice_rift_bar.visible = true
+		ice_rift_bar.offset_left = -2
+		ice_rift_bar.offset_right = 10
+	if is_instance_valid(center_spark_flash):
+		center_spark_flash.visible = true
+		center_spark_flash.modulate = Color(1.0, 1.0, 1.0, 0.95)
+	if is_instance_valid(AudioEngine6):
+		AudioEngine6.play_ice_shift()
 
-	fire_rift_bar.offset_left = -10
-	fire_rift_bar.offset_right = 2
-	ice_rift_bar.offset_left = -2
-	ice_rift_bar.offset_right = 10
-	center_spark_flash.modulate = Color(1.0, 1.0, 1.0, 0.95)
-
-	var tw := create_tween()
-	tw.tween_property(fire_rift_bar, "offset_left", -260.0, 1.25).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
-	tw.parallel().tween_property(fire_rift_bar, "offset_right", -246.0, 1.25).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
-	tw.parallel().tween_property(ice_rift_bar, "offset_left", 246.0, 1.25).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
-	tw.parallel().tween_property(ice_rift_bar, "offset_right", 260.0, 1.25).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
-	tw.parallel().tween_property(center_spark_flash, "modulate:a", 0.0, 1.1)
-	tw.tween_interval(1.6)
-	tw.tween_callback(_end_cutscene)
+	cutscene_tween = create_tween()
+	if is_instance_valid(fire_rift_bar):
+		cutscene_tween.tween_property(fire_rift_bar, "offset_left", -260.0, 1.25).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+		cutscene_tween.parallel().tween_property(fire_rift_bar, "offset_right", -246.0, 1.25).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	if is_instance_valid(ice_rift_bar):
+		cutscene_tween.parallel().tween_property(ice_rift_bar, "offset_left", 246.0, 1.25).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+		cutscene_tween.parallel().tween_property(ice_rift_bar, "offset_right", 260.0, 1.25).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	if is_instance_valid(center_spark_flash):
+		cutscene_tween.parallel().tween_property(center_spark_flash, "modulate:a", 0.0, 1.1)
+	cutscene_tween.tween_interval(1.6)
+	cutscene_tween.tween_callback(_end_cutscene)
 
 func _end_cutscene() -> void:
 	if not is_cutscene_playing:
 		return
 	is_cutscene_playing = false
-	video_player.stop()
-	cutscene_layer.visible = false
+	if cutscene_tween and cutscene_tween.is_valid():
+		cutscene_tween.kill()
+	if is_instance_valid(video_player):
+		video_player.stop()
+	if is_instance_valid(cutscene_layer):
+		cutscene_layer.visible = false
 	emit_signal("cutscene_finished", active_cutscene_stage)
 
 func _build_stage_selector() -> void:
@@ -888,16 +976,22 @@ func _build_stage_selector() -> void:
 		var btn := Button.new()
 		btn.text = PolarityState.STAGES[i]["title"]
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.pressed.connect(func():
-			stage_select_panel.visible = false
-			emit_signal("stage_selected", i)
-		)
+		btn.pressed.connect(_on_stage_select_button_pressed.bind(i))
 		grid.add_child(btn)
 
 	var close := Button.new()
 	close.text = "סגור"
-	close.pressed.connect(func(): stage_select_panel.visible = false)
+	close.pressed.connect(_on_close_stage_select_pressed)
 	vbox.add_child(close)
+
+func _on_stage_select_button_pressed(stage_num: int) -> void:
+	if is_instance_valid(stage_select_panel):
+		stage_select_panel.visible = false
+	emit_signal("stage_selected", stage_num)
+
+func _on_close_stage_select_pressed() -> void:
+	if is_instance_valid(stage_select_panel):
+		stage_select_panel.visible = false
 
 func _build_victory_panel() -> void:
 	victory_panel = PanelContainer.new()
@@ -936,55 +1030,71 @@ func _build_victory_panel() -> void:
 	var next_btn := Button.new()
 	next_btn.text = "המשך לשלב הבא ➔"
 	next_btn.custom_minimum_size = Vector2(0, 44)
-	next_btn.pressed.connect(func():
-		victory_panel.visible = false
-		if PolarityState.current_stage >= 10:
-			show_main_menu()
-		else:
-			var nxt := mini(PolarityState.current_stage + 1, 10)
-			emit_signal("stage_selected", nxt)
-	)
+	next_btn.pressed.connect(_on_victory_next_pressed)
 	vbox.add_child(next_btn)
+
+func _on_victory_next_pressed() -> void:
+	if is_instance_valid(victory_panel):
+		victory_panel.visible = false
+	if PolarityState.current_stage >= 10:
+		show_main_menu()
+	else:
+		var nxt := mini(PolarityState.current_stage + 1, 10)
+		emit_signal("stage_selected", nxt)
 
 func show_stage_victory() -> void:
 	var t_str := PolarityState.get_elapsed_time_str()
-	OfflineCloudSync.record_stage_clear(PolarityState.current_stage, t_str)
-	AudioEngine6.play_unlock_success()
+	if is_instance_valid(OfflineCloudSync):
+		OfflineCloudSync.record_stage_clear(PolarityState.current_stage, t_str)
+	if is_instance_valid(AudioEngine6):
+		AudioEngine6.play_unlock_success()
 
-	if PolarityState.current_stage >= 10:
-		var char_name := str(PolarityState.get_selected_character().get("name", "הגיבור"))
-		var cleared_count: int = OfflineCloudSync.local_data.get("completed_stages", {}).size()
-		victory_summary.text = "🎉 סיכום מסע מלא — אחוזת המראות נכבשה!\n\n👤 שחקן: %s\n🦸 דמות: %s (בליווי ספארק 🐕)\n🏛 שלבים שהושלמו: %d / 10\n⏱ זמן ריצה: %s\n\nכל הכבוד! האש והקרח מאוזנים." % [
-			PolarityState.player_name, char_name, maxi(cleared_count, 1), t_str
-		]
-	else:
-		victory_summary.text = "כל הכבוד %s! %s הושלם בזמן %s!\nהשיא נשמר מקומית ותסונכרן לטבלת השיאים." % [
-			PolarityState.player_name, PolarityState.STAGES[PolarityState.current_stage]["title"], t_str
-		]
-	victory_panel.visible = true
+	if is_instance_valid(victory_summary):
+		if PolarityState.current_stage >= 10:
+			var char_name := str(PolarityState.get_selected_character().get("name", "הגיבור"))
+			var cleared_count: int = OfflineCloudSync.local_data.get("completed_stages", {}).size()
+			victory_summary.text = "🎉 סיכום מסע מלא — אחוזת המראות נכבשה!\n\n👤 שחקן: %s\n🦸 דמות: %s (בליווי ספארק 🐕)\n🏛 שלבים שהושלמו: %d / 10\n⏱ זמן ריצה: %s\n\nכל הכבוד! האש והקרח מאוזנים." % [
+				PolarityState.player_name, char_name, maxi(cleared_count, 1), t_str
+			]
+		else:
+			victory_summary.text = "כל הכבוד %s! %s הושלם בזמן %s!\nהשיא נשמר מקומית ותסונכרן לטבלת השיאים." % [
+				PolarityState.player_name, PolarityState.STAGES[PolarityState.current_stage]["title"], t_str
+			]
+	if is_instance_valid(victory_panel):
+		victory_panel.visible = true
 
 func _on_polarity_changed(is_ice_mode: bool) -> void:
-	var st: StyleBoxFlat = top_bar.get_theme_stylebox("panel")
-	if is_ice_mode:
-		st.border_color = Color("#38bdf8")
-		polarity_btn.text = "❄️ מציאות: כפור (Q / RB)"
-		AudioEngine6.play_ice_shift()
-	else:
-		st.border_color = Color("#ea580c")
-		polarity_btn.text = "🔥 מציאות: להבה (Q / RB)"
-		AudioEngine6.play_fire_shift()
+	if is_instance_valid(top_bar):
+		var st: StyleBoxFlat = top_bar.get_theme_stylebox("panel")
+		if st:
+			if is_ice_mode:
+				st.border_color = Color("#38bdf8")
+			else:
+				st.border_color = Color("#ea580c")
+	if is_instance_valid(polarity_btn):
+		polarity_btn.text = "❄️ מציאות: כפור (Q / RB)" if is_ice_mode else "🔥 מציאות: להבה (Q / RB)"
+	if is_instance_valid(AudioEngine6):
+		if is_ice_mode:
+			AudioEngine6.play_ice_shift()
+		else:
+			AudioEngine6.play_fire_shift()
 
 func _on_stage_changed(stage_index: int) -> void:
-	stage_title_lbl.text = PolarityState.STAGES[stage_index]["title"]
-	clues_label.text = "[right][color=#94a3b8]חקור את החדר ואת חדר הקרח כדי לאסוף רמזים...[/color][/right]"
-	dialogue_panel.visible = false
+	if is_instance_valid(stage_title_lbl) and PolarityState.STAGES.has(stage_index):
+		stage_title_lbl.text = PolarityState.STAGES[stage_index]["title"]
+	if is_instance_valid(clues_label):
+		clues_label.text = "[right][color=#94a3b8]חקור את החדר ואת חדר הקרח כדי לאסוף רמזים...[/color][/right]"
+	if is_instance_valid(dialogue_panel):
+		dialogue_panel.visible = false
 	_on_inventory_updated()
 
 func _on_inventory_updated() -> void:
+	if not is_instance_valid(inv_box):
+		return
 	for c in inv_box.get_children():
 		c.queue_free()
 	var has_items := not PolarityState.inventory.is_empty()
-	if inv_empty_lbl:
+	if is_instance_valid(inv_empty_lbl):
 		inv_empty_lbl.visible = not has_items
 	for item: Dictionary in PolarityState.inventory:
 		var btn := Button.new()
@@ -998,15 +1108,19 @@ func _on_inventory_updated() -> void:
 		b_st.set_border_width_all(2)
 		b_st.set_corner_radius_all(8)
 		btn.add_theme_stylebox_override("normal", b_st)
-		btn.pressed.connect(func():
-			PolarityState.select_item(item_id)
-			_set_active_verb("USE")
-			AudioEngine6.play_keypad_beep(2)
-		)
+		btn.pressed.connect(_on_inventory_item_pressed.bind(item_id))
 		inv_box.add_child(btn)
 	_update_action_status_text()
 
+func _on_inventory_item_pressed(item_id: String) -> void:
+	PolarityState.select_item(item_id)
+	_set_active_verb("USE")
+	if is_instance_valid(AudioEngine6):
+		AudioEngine6.play_keypad_beep(2)
+
 func _on_clue_added(_clue_data: Dictionary) -> void:
+	if not is_instance_valid(clues_label):
+		return
 	var lines: Array[String] = []
 	for c: Dictionary in PolarityState.clues_log:
 		var col := "#38bdf8" if str(c.get("dimension", "")) == "ICE" else "#fb923c"
@@ -1014,9 +1128,12 @@ func _on_clue_added(_clue_data: Dictionary) -> void:
 	clues_label.text = "\n".join(lines)
 
 func _on_dialogue_requested(speaker: String, text: String) -> void:
-	dialogue_speaker.text = speaker
-	dialogue_text.text = text
-	dialogue_panel.visible = true
+	if is_instance_valid(dialogue_speaker):
+		dialogue_speaker.text = speaker
+	if is_instance_valid(dialogue_text):
+		dialogue_text.text = text
+	if is_instance_valid(dialogue_panel):
+		dialogue_panel.visible = true
 
 func _unhandled_input(event: InputEvent) -> void:
 	if is_cutscene_playing and event.is_action_pressed("skip_cutscene"):
@@ -1024,7 +1141,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 
-	if not is_cutscene_playing and not main_menu_layer.visible and event is InputEventKey and event.pressed:
+	if not is_cutscene_playing and is_instance_valid(main_menu_layer) and not main_menu_layer.visible and event is InputEventKey and event.pressed:
 		match event.keycode:
 			KEY_1:
 				_set_active_verb("LOOK")

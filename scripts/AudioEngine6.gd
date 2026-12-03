@@ -109,7 +109,7 @@ func _fill_bgm_buffer(delta: float) -> void:
 		_bgm_phase += 1.0 / mix_rate
 
 func _play_tone_sequence(freqs: Array, duration_per_tone: float, wave_type: String = "sine", vol: float = 0.25) -> void:
-	if is_muted:
+	if is_muted or not is_instance_valid(_sfx_player):
 		return
 	var gen := _sfx_player.get_stream_playback() as AudioStreamGeneratorPlayback
 	if gen == null:
@@ -141,6 +141,9 @@ func play_ice_shift() -> void:
 func play_keypad_beep(digit_val: int = 1) -> void:
 	var base := 440.0 + float(digit_val) * 55.0
 	_play_tone_sequence([base], 0.06, "square", 0.14)
+
+func play_error_buzz() -> void:
+	_play_tone_sequence([190.0, 135.0], 0.09, "square", 0.18)
 
 func play_unlock_success() -> void:
 	_play_tone_sequence([523.25, 659.25, 783.99, 1046.5], 0.11, "sine", 0.26)

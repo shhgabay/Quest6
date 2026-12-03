@@ -18,7 +18,6 @@ config/windows_native_icon="res://icon.ico"
 
 [autoload]
 
-IconGenerator6="*uid://dshgbojx2ra7j"
 AudioEngine6="*uid://vlpwo0y6dxlc"
 PolarityState="*uid://1xhfysgy7ivl"
 OfflineCloudSync="*uid://hrmo7aedq18d"
@@ -37,3 +36,4 @@ window/stretch/aspect="expand"
 [rendering]
 
 rendering_device/driver.windows="d3d12"
+textures/vram_compression/import_etc2_astc=true
